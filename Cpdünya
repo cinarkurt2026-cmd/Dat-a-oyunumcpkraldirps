@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>Datça Yarımadası — Kaos & Puanlı Şehir</title>
+  <style>
+    html,body{margin:0;height:100%;background:#0a3556;overflow:hidden;touch-action:none;font-family:sans-serif}
+    canvas{display:block;width:100vw;height:100vh}
+    .hud{position:fixed;top:10px;left:10px;color:#fff;background:rgba(15,23,42,.86);padding:8px 12px;border-radius:8px;font-size:13px;line-height:1.45;max-width:68vw}
+    .btns{position:fixed;right:14px;bottom:14px;display:flex;gap:10px}
+    button{padding:12px 16px;border-radius:10px;border:none;font-weight:700;color:#fff;background:#ef4444}
+    button.alt{background:#334155}
+  </style>
+</head>
+<body>
+  <div class="hud" id="hud"></div>
+  <canvas id="c"></canvas>
+  <div class="btns">
+    <button class="alt" id="actBtn">E / F</button>
+    <button id="fireBtn">ATEŞ</button>
+  </div>
+  <script>
+    const c = document.getElementById("c"), ctx = c.getContext("2d");
+    const resize = () => { c.width = innerWidth; c.height = innerHeight; };
+    addEventListener("resize", resize); resize();
+
+    const WORLD_W = 10000, WORLD_H = 5200;
+
+    const places = [
+      { name: "Knidos Ucu", x: 900, y: 2680, r: 90 },
+      { name: "Yaka", x: 2050, y: 2250, r: 70 },
+      { name: "Palamutbükü", x: 2550, y: 3150, r: 85 },
+      { name: "Mesudiye", x: 3550, y: 3000, r: 80 },
+      { name: "Hızırşah", x: 4650, y: 2700, r: 75 },
+      { name: "Eski Datça", x: 5250, y: 2080, r: 85 },
+      { name: "Reşadiye", x: 5750, y: 1850, r: 80 },
+      { name: "İskele / Atatürk Cd.", x: 6050, y: 2620, r: 110 },
+      { name: "Kızlan", x: 7550, y: 2220, r: 85 },
+      { name: "Kızlanaltı / Aktur", x: 8950, y: 2500, r: 90 }
+    ];
+
+    const roads = [
+      [{ x: 900, y: 2680 }, { x: 2050, y: 2250 }, { x: 3550, y: 2650 }, { x: 5250, y: 2250 }, { x: 6050, y: 2620 }, { x: 7550, y: 2220 }, { x: 8950, y: 2500 }],
+      [{ x: 2050, y: 2250 }, { x: 2550, y: 3150 }, { x: 3550, y: 3000 }, { x: 4650, y: 2700 }, { x: 6050, y: 2620 }],
+      [{ x: 5250, y: 2080 }, { x: 5750, y: 1850 }, { x: 6050, y: 2620 }]
+    ];
+
+    const shops = [
+      { x: 5880, y: 2480, w: 140, h: 90, type: "market", label: "İSKELE MARKET" },
+      { x: 6160, y: 2480, w: 140, h: 90, type: "gun", label: "İSKELE SİLAHÇI" },
+      { x: 5150, y: 1980, w: 140, h: 90, type: "market", label: "ESKİ DATÇA MARKET" },
+      { x: 2450, y: 3020, w: 150, h: 90, type: "market", label: "PALAMUTBÜKÜ MARKET" }
+    ];
+
+    let mission = { x: 5250, y: 2150, name: "Eski Datça", active: true };
+
+    const player = {
+      x: 6050, y: 2680, r: 14, hp: 100, score: 100, kills: 0,
+      wanted: false, weaponDmg: 25, inCar: null, aim: 0, cd: 0
+    };
+
+    const cars = [
+      { id: 0, x: 6000, y: 2750, w: 54, h: 30, angle: Math.PI, speed: 0, driver: null, aiTimer: 120 },
+      { id: 1, x: 5300, y: 2190, w: 54, h: 30, angle: 0, speed: 0, driver: null, aiTimer: 90 },
+      { id: 2, x: 2620, y: 3180, w: 54, h: 30, angle: 0, speed: 0, driver: null, aiTimer: 140 },
+      { id: 3, x: 4680, y: 2740, w: 54, h: 30, angle: 0.2, speed: 0, driver: null, aiTimer: 75 },
+      { id: 4, x: 7520, y: 2260, w: 54, h: 30, angle: 3.1, speed: 0, driver: null, aiTimer: 110 }
+    ];
+
+    let nextBotId = 0;
+    const bots = [];
+
+    function inLand(x, y) {
+      if (x < 450 || x > WORLD_W - 450) return false;
+      const nx = (x - 450) / (WORLD_W - 900);
+      const center = WORLD_H * 0.5 + Math.sin(nx * Math.PI * 2.1) * 190;
+      const halfWidth = (nx > 0.72) ? 620 : (nx < 0.14 ? 520 : 1080 + Math.sin(nx * 10) * 180);
+      return Math.abs(y - center) < halfWidth;
+    }
+
+    function randomPlacePoint() {
+      const p = places[Math.floor(Math.random() * places.length)];
+      return {
+        x: p.x + (Math.random() - 0.5) * 480,
+        y: p.y + (Math.random() - 0.5) * 360,
+        name: p.name
+      };
+    }
+
+    function addScore(entity, delta) {
+      entity.score += delta;
+      if (entity.score <= 0) {
+        entity.score = 50;
+        if (entity === player) msg = "Puanın 0'a indi! Ceza sıfırlandı, görev yap.";
+      }
+    }
+
+    function createBot(role) {
+      const pt = randomPlacePoint();
+      return {
+        id: nextBotId++,
+        role,
+        hp: role === "police" ? 180 : 100,
+        score: 100,
+        r: role === "police" ? 14 : 12,
+        cd: Math.floor(Math.random() * 40),
+        x: pt.x, y: pt.y,
+        vx: (Math.random() - 0.5) * 2.4,
+        vy: (Math.random() - 0.5) * 2.4,
+        inCar: null,
+        moodTimer: 300 + Math.floor(Math.random() * 600)
+      };
+    }
+
+    // Başlangıç: 60 sivil + 40 suçlu = 100 kişi
+    for (let i = 0; i < 60; i++) bots.push(createBot("civil"));
+    for (let i = 0; i < 40; i++) bots.push(createBot("criminal"));
+
+    let popTimer = 0;
+    const bullets = [], keys = {};
+    let joy = null, firing = false, msg = "Herkes 100 puanla başladı! Yanlış -10, doğru +10.";
+
+    addEventListener("keydown", e => {
+      const k = e.key.toLowerCase();
+      keys[k] = true;
+      if (k === "e") toggleCar();
+      if (k === "f") interactShop();
+    });
+    addEventListener("keyup", e => keys[e.key.toLowerCase()] = false);
+
+    document.getElementById("fireBtn").onpointerdown = () => firing = true;
+    document.getElementById("fireBtn").onpointerup = document.getElementById("fireBtn").onpointercancel = () => firing = false;
+    document.getElementById("actBtn").onclick = () => { interactShop(); toggleCar(); };
+
+    c.addEventListener("pointerdown", e => {
+      if (e.clientX < innerWidth * 0.6) joy = { id: e.pointerId, sx: e.clientX, sy: e.clientY, dx: 0, dy: 0 };
+    });
+    c.addEventListener("pointermove", e => {
+      if (!joy || e.pointerId !== joy.id) return;
+      joy.dx = Math.max(-50, Math.min(50, e.clientX - joy.sx));
+      joy.dy = Math.max(-50, Math.min(50, e.clientY - joy.sy));
+    });
+    const endJoy = e => { if (joy && e.pointerId === joy.id) joy = null; };
+    c.addEventListener("pointerup", endJoy); c.addEventListener("pointercancel", endJoy);
+
+    function toggleCar() {
+      if (player.inCar) {
+        player.inCar.driver = null;
+        player.x = player.inCar.x + 42;
+        player.y = player.inCar.y;
+        player.inCar = null;
+        return;
+      }
+      const near = cars.find(car => !car.driver && Math.hypot(car.x - player.x, car.y - player.y) < 75);
+      if (near) { near.driver = "player"; player.inCar = near; }
+    }
+
+    function interactShop() {
+      for (const s of shops) {
+        const cx = s.x + s.w / 2, cy = s.y + s.h / 2;
+        if (Math.hypot(player.x - cx, player.y - cy) < 120) {
+          if (s.type === "market" && player.score >= 20) {
+            addScore(player, -10); player.hp = 100; msg = `${s.label}: Can 100 yapıldı (-10).`;
+          } else if (s.type === "gun" && player.score >= 30) {
+            addScore(player, -10); player.weaponDmg += 15; msg = `${s.label}: Hasar arttı (-10).`;
+          } else {
+            msg = "Yetersiz puan!";
+          }
+        }
+      }
+    }
+
+    function shoot(shooterRef, fromRole, x, y, angle, dmg) {
+      if (bullets.length > 280) bullets.shift();
+      bullets.push({ shooterRef, fromRole, x, y, vx: Math.cos(angle) * 11, vy: Math.sin(angle) * 11, dmg, life: 60 });
+    }
+
+    function moveWithCoast(obj, nx, ny) {
+      if (inLand(nx, obj.y)) obj.x = nx; else obj.vx *= -1;
+      if (inLand(obj.x, ny)) obj.y = ny; else obj.vy *= -1;
+    }
+
+    function nearestPlaceName(x, y) {
+      let best = places[0], bestD = Infinity;
+      for (const p of places) {
+        const d = Math.hypot(p.x - x, p.y - y);
+        if (d < bestD) { bestD = d; best = p; }
+      }
+      return best.name;
+    }
+
+    function update() {
+      let mx = (keys.d ? 1 : 0) - (keys.a ? 1 : 0);
+      let my = (keys.s ? 1 : 0) - (keys.w ? 1 : 0);
+      if (joy) { mx = joy.dx / 50; my = joy.dy / 50; }
+      const mag = Math.hypot(mx, my);
+
+      if (player.inCar) {
+        const car = player.inCar;
+        if (mag > 0.1) { car.angle = Math.atan2(my, mx); car.speed = Math.min(14, car.speed + 0.35); }
+        else car.speed *= 0.94;
+        const nx = car.x + Math.cos(car.angle) * car.speed;
+        const ny = car.y + Math.sin(car.angle) * car.speed;
+        if (inLand(nx, ny)) { car.x = nx; car.y = ny; } else { car.speed *= -0.35; }
+        player.x = car.x; player.y = car.y;
+
+        for (const b of bots) {
+          if (b.hp > 0 && Math.abs(car.speed) > 2 && Math.hypot(car.x - b.x, car.y - b.y) < 42) {
+            b.hp -= 45; car.speed *= 0.5; addScore(player, -10);
+            if (b.role === "civil" || b.role === "police") player.wanted = true;
+            msg = "Araba çarptın! -10 puan.";
+          }
+        }
+      } else if (mag > 0.1) {
+        player.aim = Math.atan2(my, mx);
+        moveWithCoast(player, player.x + (mx / mag) * 5.2, player.y + (my / mag) * 5.2);
+      }
+
+      if ((keys[" "] || firing) && player.cd <= 0 && !player.inCar) {
+        shoot(player, "player", player.x, player.y, player.aim, player.weaponDmg);
+        player.cd = 14;
+      }
+      if (player.cd > 0) player.cd--;
+
+      if (mission.active && Math.hypot(player.x - mission.x, player.y - mission.y) < 60) {
+        addScore(player, 10); player.wanted = false;
+        const p = randomPlacePoint();
+        mission = { x: p.x, y: p.y, name: p.name, active: true };
+        msg = `Görev tamam! +10 puan. Yeni: ${mission.name}`;
+      }
+
+      // Rastgele nüfus dalgalanması (80 - 115)
+      popTimer++;
+      if (popTimer > 240) {
+        popTimer = 0;
+        if (Math.random() < 0.55 && bots.length < 115) {
+          const r2 = Math.random();
+          bots.push(createBot(r2 < 0.55 ? "civil" : (r2 < 0.85 ? "criminal" : "police")));
+        } else if (bots.length > 80) {
+          const idx = Math.floor(Math.random() * bots.length);
+          if (bots[idx].inCar) bots[idx].inCar.driver = null;
+          bots.splice(idx, 1);
+        }
+      }
+
+      // Arabaların kafalarına göre AI sürüşü
+      for (const car of cars) {
+        if (car.driver === "player") continue;
+        car.aiTimer--;
+        if (!car.driver && car.aiTimer <= 0) {
+          car.aiTimer = 180 + Math.floor(Math.random() * 240);
+          const candidate = bots.find(b => !b.inCar && b.hp > 0 && Math.hypot(b.x - car.x, b.y - car.y) < 260);
+          if (candidate && Math.random() < 0.55) {
+            car.driver = candidate.id;
+            candidate.inCar = car;
+            car.angle = Math.random() * Math.PI * 2;
+            car.speed = 4 + Math.random() * 6;
+          }
+        } else if (car.driver !== null) {
+          if (car.aiTimer <= 0 || Math.random() < 0.004) {
+            const drv = bots.find(b => b.id === car.driver);
+            if (drv) { drv.inCar = null; drv.x = car.x + 42; drv.y = car.y; }
+            car.driver = null; car.speed *= 0.4; car.aiTimer = 140;
+          } else {
+            if (Math.random() < 0.04) car.angle += (Math.random() - 0.5) * 1.1;
+            car.speed = Math.max(2, Math.min(11, car.speed + (Math.random() - 0.45) * 0.6));
+            const nx = car.x + Math.cos(car.angle) * car.speed;
+            const ny = car.y + Math.sin(car.angle) * car.speed;
+            if (inLand(nx, ny)) { car.x = nx; car.y = ny; }
+            else { car.angle += Math.PI * 0.7; car.speed *= 0.6; }
+            const drv = bots.find(b => b.id === car.driver);
+            if (drv) { drv.x = car.x; drv.y = car.y; }
+
+            for (const b of bots) {
+              if (b.id !== car.driver && b.hp > 0 && car.speed > 3.5 && Math.hypot(car.x - b.x, car.y - b.y) < 38) {
+                b.hp -= 35;
+                const drv = bots.find(d => d.id === car.driver);
+                if (drv) addScore(drv, -10);
+              }
+            }
+          }
+        } else {
+          car.speed *= 0.95;
+        }
+      }
+
+      // Ölü botları temizle
+      for (let i = bots.length - 1; i >= 0; i--) {
+        if (bots[i].hp <= 0) {
+          if (bots[i].inCar) bots[i].inCar.driver = null;
+          bots.splice(i, 1);
+        }
+      }
+
+      for (const b of bots) {
+        b.moodTimer--;
+        if (b.moodTimer <= 0) {
+          b.moodTimer = 360 + Math.floor(Math.random() * 700);
+          const dice = Math.random();
+          if (b.role === "civil") {
+            if (dice < 0.16) { b.role = "police"; b.hp = 180; b.r = 14; }
+            else if (dice < 0.30) { b.role = "criminal"; b.hp = 100; b.r = 12; }
+          } else if (b.role === "criminal") {
+            if (dice < 0.14) { b.role = "civil"; b.r = 12; }
+            else if (dice < 0.19) { b.role = "police"; b.hp = 180; b.r = 14; }
+          } else if (b.role === "police") {
+            if (dice < 0.10) { b.role = "civil"; b.hp = 100; b.r = 12; }
+          }
+        }
+
+        if (!b.inCar) {
+          if (b.role === "civil") {
+            moveWithCoast(b, b.x + b.vx, b.y + b.vy);
+          } else if (b.role === "criminal") {
+            // Rastgele yakınındaki herhangi birine (sivil, polis, oyuncu) ateş edebilir
+            let victim = null, bestD = 460;
+            if (Math.hypot(player.x - b.x, player.y - b.y) < bestD) { victim = player; bestD = Math.hypot(player.x - b.x, player.y - b.y); }
+            for (const t of bots) {
+              if (t.id !== b.id && t.role !== "criminal") {
+                const d = Math.hypot(t.x - b.x, t.y - b.y);
+                if (d < bestD && Math.random() < 0.35) { bestD = d; victim = t; }
+              }
+            }
+            if (victim) {
+              const ang = Math.atan2(victim.y - b.y, victim.x - b.x);
+              moveWithCoast(b, b.x + Math.cos(ang) * 1.5, b.y + Math.sin(ang) * 1.5);
+              if (b.cd <= 0) { shoot(b, "criminal", b.x, b.y, ang, 12); b.cd = 68; }
+            } else {
+              moveWithCoast(b, b.x + b.vx * 0.75, b.y + b.vy * 0.75);
+            }
+          } else if (b.role === "police") {
+            let target = null, bestDist = 660;
+            for (const t of bots) {
+              if (t.role === "criminal") {
+                const d = Math.hypot(t.x - b.x, t.y - b.y);
+                if (d < bestDist) { bestDist = d; target = t; }
+              }
+            }
+            if (target) {
+              const ang = Math.atan2(target.y - b.y, target.x - b.x);
+              if (bestDist > 150) moveWithCoast(b, b.x + Math.cos(ang) * 2.6, b.y + Math.sin(ang) * 2.6);
+              if (b.cd <= 0) { shoot(b, "police", b.x, b.y, ang, 30); b.cd = 26; }
+            } else if (player.wanted && Math.hypot(player.x - b.x, player.y - b.y) < 660) {
+              const ang = Math.atan2(player.y - b.y, player.x - b.x);
+              moveWithCoast(b, b.x + Math.cos(ang) * 2.3, b.y + Math.sin(ang) * 2.3);
+              if (b.cd <= 0) { shoot(b, "police", b.x, b.y, ang, 14); b.cd = 38; }
+            } else {
+              moveWithCoast(b, b.x + b.vx * 1.1, b.y + b.vy * 1.1);
+            }
+          }
+        }
+        if (b.cd > 0) b.cd--;
+      }
+
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        const bl = bullets[i]; bl.x += bl.vx; bl.y += bl.vy; bl.life--;
+        if (bl.life <= 0) { bullets.splice(i, 1); continue; }
+
+        if (bl.shooterRef !== player && !(bl.fromRole === "police" && !player.wanted) && Math.hypot(bl.x - player.x, bl.y - player.y) < player.r + 4) {
+          player.hp = Math.max(0, player.hp - bl.dmg);
+          bullets.splice(i, 1);
+          if (player.hp === 0) { player.hp = 100; addScore(player, -10); msg = "Canın 0 oldu! -10 puan."; }
+          continue;
+        }
+        for (const b of bots) {
+          if (b === bl.shooterRef || b.hp <= 0) continue;
+          if (bl.fromRole === "police" && b.role !== "criminal") continue;
+          if (Math.hypot(bl.x - b.x, bl.y - b.y) < b.r + 4) {
+            b.hp -= bl.dmg; bullets.splice(i, 1);
+            if (b.hp <= 0 && bl.shooterRef) {
+              if (bl.shooterRef === player) {
+                player.kills++;
+                if (b.role === "criminal") { addScore(player, 10); msg = "Suçlu indirildi! +10 puan."; }
+                else { player.wanted = true; addScore(player, -10); msg = "Sivil/Polis vurdun! -10 puan."; }
+              } else {
+                if (b.role === "criminal") addScore(bl.shooterRef, 10);
+                else addScore(bl.shooterRef, -10);
+              }
+            }
+            break;
+          }
+        }
+      }
+
+      const area = nearestPlaceName(player.x, player.y);
+      const kmDist = (Math.hypot(mission.x - player.x, mission.y - player.y) / 300).toFixed(1);
+      const polC = bots.filter(b => b.role === "police").length;
+      const crmC = bots.filter(b => b.role === "criminal").length;
+      const civC = bots.filter(b => b.role === "civil").length;
+      document.getElementById("hud").innerHTML =
+        `Bölge: <b>${area}</b> | Can: <b>${Math.ceil(player.hp)}</b>/100 | Puan: <b>${player.score}</b><br>` +
+        `Nüfus: <b>${bots.length}</b> (Sivil: ${civC} | Suçlu: ${crmC} | Polis: ${polC}) | Görev: <b>${mission.name} (${kmDist} km)</b><br>${msg}`;
+    }
+
+    function draw() {
+      const camX = player.x - c.width / 2, camY = player.y - c.height / 2;
+      ctx.fillStyle = "#0a3556";
+      ctx.fillRect(0, 0, c.width, c.height);
+
+      ctx.save(); ctx.translate(-camX, -camY);
+
+      ctx.fillStyle = "#314431";
+      const step = 120;
+      const startX = Math.max(0, Math.floor(camX / step) * step);
+      const startY = Math.max(0, Math.floor(camY / step) * step);
+      const endX = Math.min(WORLD_W, camX + c.width + step);
+      const endY = Math.min(WORLD_H, camY + c.height + step);
+      for (let x = startX; x < endX; x += step) {
+        for (let y = startY; y < endY; y += step) {
+          if (inLand(x + step / 2, y + step / 2)) ctx.fillRect(x, y, step + 1, step + 1);
+        }
+      }
+
+      ctx.strokeStyle = "#94a3b8"; ctx.lineWidth = 34; ctx.lineCap = "round"; ctx.lineJoin = "round";
+      for (const road of roads) {
+        ctx.beginPath();
+        road.forEach((pt, i) => i === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y));
+        ctx.stroke();
+      }
+      ctx.strokeStyle = "#e2e8f0"; ctx.lineWidth = 2; ctx.setLineDash([16, 16]);
+      for (const road of roads) {
+        ctx.beginPath();
+        road.forEach((pt, i) => i === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y));
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      for (const p of places) {
+        ctx.fillStyle = "rgba(255,255,255,0.12)";
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#fff"; ctx.font = "bold 20px sans-serif"; ctx.textAlign = "center";
+        ctx.fillText(p.name, p.x, p.y - p.r - 10);
+      }
+
+      for (const s of shops) {
+        ctx.fillStyle = s.type === "market" ? "#16a34a" : "#d97706";
+        ctx.fillRect(s.x, s.y, s.w, s.h);
+        ctx.fillStyle = "#fff"; ctx.font = "11px sans-serif"; ctx.textAlign = "center";
+        ctx.fillText(s.label, s.x + s.w / 2, s.y + 49);
+      }
+
+      ctx.strokeStyle = "#22d3ee"; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(mission.x, mission.y, 38, 0, Math.PI * 2); ctx.stroke();
+
+      for (const car of cars) {
+        ctx.save(); ctx.translate(car.x, car.y); ctx.rotate(car.angle);
+        ctx.fillStyle = car.driver !== null ? "#facc15" : "#ca8a04";
+        ctx.fillRect(-car.w / 2, -car.h / 2, car.w, car.h);
+        ctx.restore();
+      }
+
+      for (const b of bots) {
+        if (b.inCar) continue;
+        ctx.fillStyle = b.role === "police" ? "#3b82f6" : (b.role === "criminal" ? "#ef4444" : "#cbd5e1");
+        ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#fff"; ctx.font = "10px sans-serif"; ctx.textAlign = "center";
+        const tag = b.role === "police" ? "POLİS" : (b.role === "criminal" ? "SUÇLU" : "SİVİL");
+        ctx.fillText(`${tag} · ${b.score}`, b.x, b.y - 18);
+      }
+
+      if (!player.inCar) {
+        ctx.fillStyle = player.wanted ? "#f97316" : "#38bdf8";
+        ctx.beginPath(); ctx.arc(player.x, player.y, player.r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.fillStyle = "#38bdf8"; ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center";
+      ctx.fillText(`SEN · ${player.score}`, player.x, player.y - 22);
+
+      ctx.fillStyle = "#fde047";
+      for (const bl of bullets) { ctx.beginPath(); ctx.arc(bl.x, bl.y, 4, 0, Math.PI * 2); ctx.fill(); }
+      ctx.textAlign = "left";
+      ctx.restore();
+
+      const mw = 190, mh = 100, mx = c.width - mw - 12, my = 12;
+      ctx.fillStyle = "rgba(15,23,42,0.9)";
+      ctx.fillRect(mx, my, mw, mh);
+      ctx.strokeStyle = "#475569"; ctx.strokeRect(mx, my, mw, mh);
+
+      ctx.strokeStyle = "#94a3b8"; ctx.lineWidth = 1.5;
+      for (const road of roads) {
+        ctx.beginPath();
+        road.forEach((pt, i) => {
+          const rx = mx + (pt.x / WORLD_W) * mw, ry = my + (pt.y / WORLD_H) * mh;
+          i === 0 ? ctx.moveTo(rx, ry) : ctx.lineTo(rx, ry);
+        });
+        ctx.stroke();
+      }
+      ctx.fillStyle = "#22d3ee";
+      ctx.beginPath(); ctx.arc(mx + (mission.x / WORLD_W) * mw, my + (mission.y / WORLD_H) * mh, 3.8, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#38bdf8";
+      ctx.beginPath(); ctx.arc(mx + (player.x / WORLD_W) * mw, my + (player.y / WORLD_H) * mh, 3.8, 0, Math.PI * 2); ctx.fill();
+    }
+
+    function loop() { update(); draw(); requestAnimationFrame(loop); }
+    loop();
+  </script>
+</body>
+</html>
